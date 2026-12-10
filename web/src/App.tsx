@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Shell } from "./components/Shell";
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -7,7 +7,7 @@ interface Task {
   text: string;
   completed: boolean;
   createdAt: number;
-  coins: number; // 1–20, set by user
+  coins: number; // 1–20
 }
 
 interface PetDefinition {
@@ -36,15 +36,16 @@ type View = "tasks" | "pet" | "shop";
 type HungerStage = "starving" | "hungry" | "content" | "full" | "overfed" | "stuffed" | "critical";
 
 // ── Constants ──────────────────────────────────────────────────────────────
-const STORAGE_TASKS = "petodo_tasks";
-const STORAGE_PET   = "petodo_pet";
+const STORAGE_TASKS      = "petodo_tasks";
+const STORAGE_PET        = "petodo_pet";
 const DEFAULT_TASK_COINS = 5;
 const MIN_TASK_COINS     = 1;
 const MAX_TASK_COINS     = 20;
-const HUNGER_TICK_MS   = 5_000;
-const HUNGER_DECAY_MS  = 60_000 * 2;  // decay every 2 min for urgency
-const FEED_COST        = 10;
-const FEED_HUNGER      = 20;
+const HUNGER_TICK_MS     = 5_000;
+const HUNGER_DECAY_MS    = 60_000 * 2;  // decay unit = 2 min
+const FEED_COST          = 10;
+const FEED_HUNGER        = 20;
+const REVIVE_COST        = 10;
 const OVERFED_THRESHOLD  = 110;
 const STUFFED_THRESHOLD  = 125;
 const EXPLODE_THRESHOLD  = 145;
@@ -126,10 +127,10 @@ function decayAmount(totalTasks: number): number {
 }
 
 function coinColor(coins: number): string {
-  if (coins >= 15) return "#ef4444";   // hard — red
-  if (coins >= 10) return "#f97316";   // medium-hard — orange
-  if (coins >= 6)  return "#eab308";   // medium — yellow
-  return "#22c55e";                    // easy — green
+  if (coins >= 15) return "#ef4444";
+  if (coins >= 10) return "#f97316";
+  if (coins >= 6)  return "#eab308";
+  return "#22c55e";
 }
 
 function coinLabel(coins: number): string {
@@ -140,9 +141,7 @@ function coinLabel(coins: number): string {
 }
 
 // ── Pet Sprite ─────────────────────────────────────────────────────────────
-function PetSprite({
-  petDef, hunger, alive, deathCause, exploding,
-}: {
+function PetSprite({ petDef, hunger, happiness, alive, deathCause, exploding }: {
   petDef: PetDefinition; hunger: number; happiness: number;
   alive: boolean; deathCause: "starved" | "exploded" | null; exploding: boolean;
 }) {
@@ -183,7 +182,7 @@ function PetSprite({
     stage === "stuffed" ? "#f97316" : stage === "overfed" ? "var(--warning)" :
     stage === "hungry" || stage === "starving" ? "var(--warning)" : "var(--success)";
 
-  const wiggle = !dead && (stage === "content" || stage === "full") ? "animate-bounce" : "";
+  const wiggle     = !dead && (stage === "content" || stage === "full") ? "animate-bounce" : "";
   const shakeClass = stage === "critical" || exploding ? "animate-pulse" : "";
 
   const earStyle = petDef.id === "bunny"
@@ -223,12 +222,6 @@ function PetSprite({
               <div className="absolute rounded-full opacity-30" style={{ width: 22, height: 12, background: "#f43f5e", bottom: 34, right: 12 }} />
             </>
           )}
-          {(stage === "stuffed" || stage === "critical") && (
-            <div className="absolute bottom-4 flex gap-1">
-              <div style={{ width: 20, height: 2, borderRadius: 2, background: "rgba(0,0,0,0.15)" }} />
-              <div style={{ width: 20, height: 2, borderRadius: 2, background: "rgba(0,0,0,0.15)" }} />
-            </div>
-          )}
         </div>
       )}
 
@@ -245,12 +238,6 @@ function PetSprite({
           style={{ marginTop: Math.round(-44 * sizeScale), width: Math.round(140 * sizeScale) }}>
           <div className="rounded-full" style={{ width: Math.round(20 * sizeScale), height: Math.round(40 * sizeScale), background: bodyColor, transform: "rotate(20deg)", transformOrigin: "top center" }} />
           <div className="rounded-full" style={{ width: Math.round(20 * sizeScale), height: Math.round(40 * sizeScale), background: bodyColor, transform: "rotate(-20deg)", transformOrigin: "top center" }} />
-        </div>
-      )}
-
-      {!dead && (stage === "stuffed" || stage === "critical") && (
-        <div className="mt-4">
-          <div className="text-xs font-bold animate-pulse" style={{ color: "var(--error)" }}>⚠️ STOP FEEDING! ⚠️</div>
         </div>
       )}
 
@@ -321,7 +308,6 @@ function TaskRow({ task, onToggle, onDelete, onCoinChange }: {
     <div className="flex items-center gap-2 px-3 py-3 rounded-2xl transition-colors"
       style={{ background: "var(--panel)", border: "1px solid var(--line)" }}>
 
-      {/* Tick circle */}
       <button
         onClick={() => onToggle(task.id)}
         aria-label={task.completed ? "Mark incomplete" : "Mark complete"}
@@ -339,20 +325,17 @@ function TaskRow({ task, onToggle, onDelete, onCoinChange }: {
         )}
       </button>
 
-      {/* Text */}
       <span className="flex-1 text-sm leading-snug transition-all duration-200 min-w-0 truncate"
         style={{ color: task.completed ? "var(--muted)" : "var(--ink)", textDecoration: task.completed ? "line-through" : "none" }}>
         {task.text}
       </span>
 
-      {/* Coin stepper */}
       <CoinStepper
         value={task.coins}
         onChange={(v) => onCoinChange(task.id, v)}
         disabled={task.completed}
       />
 
-      {/* Delete */}
       <button onClick={() => onDelete(task.id)} aria-label="Delete task"
         className="shrink-0 opacity-30 hover:opacity-80 transition-opacity text-lg leading-none ml-1"
         style={{ color: "var(--muted)" }}>×</button>
@@ -362,12 +345,12 @@ function TaskRow({ task, onToggle, onDelete, onCoinChange }: {
 
 // ── Main App ───────────────────────────────────────────────────────────────
 export default function App() {
-  const [view, setView] = useState<View>("tasks");
-  const [tasks, setTasks] = useState<Task[]>(() => {
+  const [view, setView]         = useState<View>("tasks");
+  const [tasks, setTasks]       = useState<Task[]>(() => {
     try { return JSON.parse(localStorage.getItem(STORAGE_TASKS) || "[]"); }
     catch { return []; }
   });
-  const [pet, setPet] = useState<PetState>(() => {
+  const [pet, setPet]           = useState<PetState>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_PET);
       if (saved) {
@@ -385,6 +368,11 @@ export default function App() {
   const [coinAnim, setCoinAnim]   = useState(false);
   const [exploding, setExploding] = useState(false);
   const [shopMsg, setShopMsg]     = useState<string | null>(null);
+  const [reviveMsg, setReviveMsg] = useState<string | null>(null);
+
+  // Use a ref so toggleTask always sees the latest pet state
+  const petRef = useRef(pet);
+  useEffect(() => { petRef.current = pet; }, [pet]);
 
   const petDef = PET_CATALOGUE.find((p) => p.id === pet.petTypeId) ?? PET_CATALOGUE[0];
 
@@ -404,7 +392,14 @@ export default function App() {
         const newHunger    = Math.max(0, prev.hunger - decay);
         const newHappiness = Math.max(0, prev.happiness - ticks * 2);
         const alive        = newHunger > 0;
-        return { ...prev, hunger: newHunger, happiness: newHappiness, alive, deathCause: alive ? prev.deathCause : "starved", lastTick: now };
+        return {
+          ...prev,
+          hunger: newHunger,
+          happiness: newHappiness,
+          alive,
+          deathCause: alive ? prev.deathCause : "starved",
+          lastTick: now,
+        };
       });
     }, HUNGER_TICK_MS);
     return () => clearInterval(interval);
@@ -424,27 +419,48 @@ export default function App() {
   const addTask = useCallback(() => {
     const text = newText.trim();
     if (!text) return;
-    setTasks((prev) => [{ id: crypto.randomUUID(), text, completed: false, createdAt: Date.now(), coins: newCoins }, ...prev]);
+    setTasks((prev) => [
+      { id: crypto.randomUUID(), text, completed: false, createdAt: Date.now(), coins: newCoins },
+      ...prev,
+    ]);
     setNewText("");
     setNewCoins(DEFAULT_TASK_COINS);
   }, [newText, newCoins]);
 
+  // FIX: use functional updater for both tasks and pet so we always read latest state
   const toggleTask = useCallback((id: string) => {
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id !== id) return t;
-        const completing = !t.completed;
-        if (completing && pet.alive) {
-          setPet((p) => ({ ...p, coins: p.coins + t.coins, happiness: Math.min(100, p.happiness + 5), totalCompleted: p.totalCompleted + 1 }));
+    setTasks((prevTasks) => {
+      const task = prevTasks.find((t) => t.id === id);
+      if (!task) return prevTasks;
+
+      const completing = !task.completed;
+
+      // Update pet coins using functional updater — no stale closure
+      setPet((prevPet) => {
+        if (completing) {
+          if (!prevPet.alive) return prevPet; // dead pet earns no coins
           setCoinAnim(true);
           setTimeout(() => setCoinAnim(false), 800);
-        } else if (!completing && pet.alive) {
-          setPet((p) => ({ ...p, coins: Math.max(0, p.coins - t.coins) }));
+          return {
+            ...prevPet,
+            coins: prevPet.coins + task.coins,
+            happiness: Math.min(100, prevPet.happiness + 5),
+            totalCompleted: prevPet.totalCompleted + 1,
+          };
+        } else {
+          // Un-completing: take coins back
+          return {
+            ...prevPet,
+            coins: Math.max(0, prevPet.coins - task.coins),
+          };
         }
-        return { ...t, completed: completing };
-      })
-    );
-  }, [pet.alive]);
+      });
+
+      return prevTasks.map((t) =>
+        t.id === id ? { ...t, completed: completing } : t
+      );
+    });
+  }, []);
 
   const deleteTask = useCallback((id: string) => {
     setTasks((prev) => prev.filter((t) => t.id !== id));
@@ -457,12 +473,46 @@ export default function App() {
   const feedPet = useCallback(() => {
     setPet((prev) => {
       if (!prev.alive || prev.coins < FEED_COST) return prev;
-      return { ...prev, coins: prev.coins - FEED_COST, hunger: prev.hunger + FEED_HUNGER, happiness: Math.min(100, prev.happiness + 5) };
+      return {
+        ...prev,
+        coins: prev.coins - FEED_COST,
+        hunger: prev.hunger + FEED_HUNGER,
+        happiness: Math.min(100, prev.happiness + 5),
+      };
+    });
+  }, []);
+
+  // Revive pet for 10 coins
+  const revivePet = useCallback(() => {
+    setPet((prev) => {
+      if (prev.alive) return prev;
+      if (prev.coins < REVIVE_COST) {
+        setReviveMsg(`You need ${REVIVE_COST} coins to revive ${prev.nickname}! Complete more tasks first.`);
+        setTimeout(() => setReviveMsg(null), 3000);
+        return prev;
+      }
+      setReviveMsg(`💖 ${prev.nickname} is alive again!`);
+      setTimeout(() => setReviveMsg(null), 2500);
+      return {
+        ...prev,
+        coins: prev.coins - REVIVE_COST,
+        alive: true,
+        deathCause: null,
+        hunger: 50,
+        happiness: 60,
+        lastTick: Date.now(),
+      };
     });
   }, []);
 
   const restartPet = useCallback(() => {
-    setPet((prev) => ({ ...DEFAULT_PET, nickname: prev.nickname, petTypeId: prev.petTypeId, unlockedPetIds: prev.unlockedPetIds, lastTick: Date.now() }));
+    setPet((prev) => ({
+      ...DEFAULT_PET,
+      nickname: prev.nickname,
+      petTypeId: prev.petTypeId,
+      unlockedPetIds: prev.unlockedPetIds,
+      lastTick: Date.now(),
+    }));
     setTasks([]);
   }, []);
 
@@ -495,8 +545,8 @@ export default function App() {
 
   const incompleteTasks = tasks.filter((t) => !t.completed);
   const completedTasks  = tasks.filter((t) => t.completed);
-  const stage = getHungerStage(pet.hunger);
-  const isOverfed = stage === "overfed" || stage === "stuffed" || stage === "critical";
+  const stage      = getHungerStage(pet.hunger);
+  const isOverfed  = stage === "overfed" || stage === "stuffed" || stage === "critical";
   const hungerBarColor =
     stage === "critical" ? "#ef4444" : stage === "stuffed" ? "#f97316" :
     stage === "overfed"  ? "#eab308" : "var(--success)";
@@ -555,7 +605,6 @@ export default function App() {
               onKeyDown={(e) => e.key === "Enter" && addTask()}
             />
             <div className="flex items-center justify-between gap-3">
-              {/* Coin picker for new task */}
               <div className="flex items-center gap-2">
                 <span className="text-xs" style={{ color: "var(--muted)" }}>Reward:</span>
                 <CoinStepper value={newCoins} onChange={setNewCoins} />
@@ -669,19 +718,69 @@ export default function App() {
             </div>
           )}
 
-          <div className="w-full flex items-center justify-between px-5 py-4 rounded-2xl"
-            style={{ background: "var(--panel)", border: "1px solid var(--line)" }}>
-            <div className="flex flex-col">
-              <span className="text-xs font-semibold" style={{ color: "var(--muted)" }}>YOUR COINS</span>
-              <span className="text-2xl font-bold" style={{ color: "var(--warning)" }}>🪙 {pet.coins}</span>
-              <span className="text-xs mt-0.5" style={{ color: "var(--muted)" }}>Each feed costs {FEED_COST} coins</span>
+          {pet.alive && (
+            <div className="w-full flex items-center justify-between px-5 py-4 rounded-2xl"
+              style={{ background: "var(--panel)", border: "1px solid var(--line)" }}>
+              <div className="flex flex-col">
+                <span className="text-xs font-semibold" style={{ color: "var(--muted)" }}>YOUR COINS</span>
+                <span className="text-2xl font-bold" style={{ color: "var(--warning)" }}>🪙 {pet.coins}</span>
+                <span className="text-xs mt-0.5" style={{ color: "var(--muted)" }}>Each feed costs {FEED_COST} coins</span>
+              </div>
+              <button onClick={feedPet} disabled={!pet.alive || pet.coins < FEED_COST}
+                className="px-5 py-2.5 rounded-xl font-bold text-sm transition-all disabled:opacity-40 active:scale-95"
+                style={{ background: isOverfed ? "var(--error)" : "var(--success)", color: "#fff" }}>
+                {isOverfed ? "⚠️ Feed" : "🍖 Feed"}
+              </button>
             </div>
-            <button onClick={feedPet} disabled={!pet.alive || pet.coins < FEED_COST}
-              className="px-5 py-2.5 rounded-xl font-bold text-sm transition-all disabled:opacity-40 active:scale-95"
-              style={{ background: isOverfed ? "var(--error)" : "var(--success)", color: "#fff" }}>
-              {isOverfed ? "⚠️ Feed" : "🍖 Feed"}
-            </button>
-          </div>
+          )}
+
+          {/* Dead pet — revive or restart */}
+          {!pet.alive && (
+            <div className="w-full flex flex-col gap-3">
+              {reviveMsg && (
+                <div className="text-center text-sm font-semibold px-4 py-3 rounded-2xl"
+                  style={{ background: "var(--panel)", border: "1px solid var(--accent)", color: "var(--accent)" }}>
+                  {reviveMsg}
+                </div>
+              )}
+
+              {/* Coin balance when dead */}
+              <div className="w-full flex items-center justify-between px-5 py-3 rounded-2xl"
+                style={{ background: "var(--panel)", border: "1px solid var(--line)" }}>
+                <div className="flex flex-col">
+                  <span className="text-xs font-semibold" style={{ color: "var(--muted)" }}>YOUR COINS</span>
+                  <span className="text-2xl font-bold" style={{ color: "var(--warning)" }}>🪙 {pet.coins}</span>
+                </div>
+                <div className="text-xs text-right" style={{ color: "var(--muted)" }}>
+                  Complete tasks<br />to earn more
+                </div>
+              </div>
+
+              {/* Revive button */}
+              <button
+                onClick={revivePet}
+                disabled={pet.coins < REVIVE_COST}
+                className="w-full py-3 rounded-2xl font-bold text-sm transition-all active:scale-95 disabled:opacity-40 flex items-center justify-center gap-2"
+                style={{ background: "var(--accent)", color: "#fff" }}
+              >
+                <span>💖 Revive {pet.nickname}</span>
+                <span className="text-xs font-normal opacity-80">({REVIVE_COST} 🪙)</span>
+              </button>
+
+              {pet.coins < REVIVE_COST && (
+                <p className="text-xs text-center" style={{ color: "var(--muted)" }}>
+                  You need {REVIVE_COST - pet.coins} more coin{REVIVE_COST - pet.coins !== 1 ? "s" : ""} to revive. Complete tasks to earn them!
+                </p>
+              )}
+
+              {/* Full restart */}
+              <button onClick={restartPet}
+                className="w-full py-2.5 rounded-2xl font-semibold text-sm transition-all active:scale-95 opacity-60 hover:opacity-100"
+                style={{ background: "var(--line)", color: "var(--ink)" }}>
+                🔄 Start fresh (lose all progress)
+              </button>
+            </div>
+          )}
 
           <div className="w-full grid grid-cols-2 gap-3">
             <div className="flex flex-col items-center py-3 rounded-2xl" style={{ background: "var(--panel)", border: "1px solid var(--line)" }}>
@@ -695,14 +794,6 @@ export default function App() {
               <span className="text-xs" style={{ color: "var(--muted)" }}>Status</span>
             </div>
           </div>
-
-          {!pet.alive && (
-            <button onClick={restartPet}
-              className="w-full py-3 rounded-2xl font-bold text-sm transition-all active:scale-95"
-              style={{ background: "var(--error)", color: "#fff" }}>
-              {pet.deathCause === "exploded" ? "💥 Adopt a New Pet" : "😢 Start Over — Adopt a New Pet"}
-            </button>
-          )}
         </div>
       )}
 
